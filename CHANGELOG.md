@@ -7,6 +7,8 @@ GitHub Release (`lambda.zip`); installeren, bijwerken of terugzetten gaat met
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-17
+
 ### Toegevoegd
 - Maand afsluiten: de knop **Uitbetaald: maand afsluiten** op de maandpagina sluit een voorbije
   maand af, samen met alle eerdere. Een maand na afloop gebeurt dat vanzelf (de maandjob van de
