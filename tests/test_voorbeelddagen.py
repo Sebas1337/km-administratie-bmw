@@ -140,8 +140,18 @@ def test_b_detour_due_to_traffic():
     seg = segments[-1]
     assert (seg.rule, seg.question) == (2, Question.DETOUR_OR_PRIVATE_STOP)
     assert business(legs) == 141
+    assert explain(legs[1]) == (
+        "Langer dan verwacht (70 km, t/m 80 km): zakelijk telt 70 km tot je voor omweg kiest."
+    )
     apply_answer(seg, Answer.DETOUR)
     assert business(legs) == 156
+    assert explain(legs[1]) == "Bevestigd: alle 85 km zakelijk."
+
+
+def test_b_private_stop_answer_is_explained():
+    legs, segments = run(WORKDAY, normal_day(85))
+    apply_answer(segments[-1], Answer.PRIVATE_STOP)
+    assert explain(legs[1]) == "Bevestigd: zakelijk telt 70 km, de rest is privé."
 
 
 def _day_c(locations=LOCATIONS):
@@ -327,6 +337,7 @@ def test_g_unknown_detour_without_visible_stop():
     time_out(seg)
     assert business(legs) == 141
     assert legs[1].status is LegStatus.TIMED_OUT
+    assert explain(legs[1]) == "Niet beantwoord: zakelijk telt 70 km, de rest is privé."
 
 
 def test_g_answer_detour():

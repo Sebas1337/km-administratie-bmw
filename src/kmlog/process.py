@@ -14,7 +14,13 @@ from __future__ import annotations
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
-from .classify import CONFIRM_TIMEOUT_DAYS, apply_stored_answer, classify_legs, time_out
+from .classify import (
+    CONFIRM_TIMEOUT_DAYS,
+    FLAG_MANUAL,
+    apply_stored_answer,
+    classify_legs,
+    time_out,
+)
 from .derive import AMSTERDAM, amsterdam_date, derive_episodes, derive_legs
 from .model import Leg, LegSource, LegStatus
 from .store import Store
@@ -24,7 +30,6 @@ from .store import Store
 CONTEXT_DAYS = 2
 # Earlier legs to learn the expected distances from (ONTWERP §7.2: last 10 trips per pair).
 HISTORY_DAYS = 365
-FLAG_MANUAL = "manual_correction"
 
 
 def reprocess(store: Store, vehicle: str, first: date, last: date, now: datetime) -> list[Leg]:
