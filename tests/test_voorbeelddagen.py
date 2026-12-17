@@ -212,8 +212,95 @@ def test_f_night_elsewhere_starts_a_new_day():
         ],
     )
     assert [leg.date for leg in legs] == [day, day, day + timedelta(days=1)]
-    assert segments[1].reason is Reason.STOP  # still one segment client -> stop -> home
-    assert [int(leg.business_km) for leg in legs] == [70, 68, 2]
+    # the night ends the segment: client -> night place counts like client -> home (rule 9),
+    # the next morning's ride home has no business place
+    assert [s.reason for s in segments] == [Reason.FITS, Reason.NIGHT, Reason.NO_BUSINESS_PLACE]
+    assert [int(leg.business_km) for leg in legs] == [70, 68, 0]
+    assert business(legs, day) == 138
+
+
+# a friend's place, saved as private: 40 km from home, 30 km from client (STOP)
+FRIEND = Location("friend", "Vriend", LocationType.PRIVATE, *STOP)
+WITH_FRIEND = [*LOCATIONS, FRIEND]
+POS["friend"] = STOP
+
+
+def test_f_night_at_a_private_place_before_a_client_day():
+    # 2026-12-15/16: home -> friend in the evening, the night there, friend -> client
+    day = date(2026, 12, 15)
+    legs, segments = run(
+        day,
+        [
+            ("00:00", "16:30", "home", START_KM),
+            ("17:10", "32:00", "friend", START_KM + 40),  # until 08:00 the next day
+            ("32:50", "40:30", "client", START_KM + 75),
+            ("41:40", "46:00", "home", START_KM + 145),
+        ],
+        locations=WITH_FRIEND,
+    )
+    next_day = day + timedelta(days=1)
+    assert [leg.date for leg in legs] == [day, next_day, next_day]
+    assert [s.reason for s in segments] == [
+        Reason.NO_BUSINESS_PLACE,
+        Reason.NIGHT,
+        Reason.FITS,
+    ]
+    assert [int(leg.business_km) for leg in legs] == [0, 35, 70]
+    assert business(legs, day) == 0
+    assert legs[1].expected_km == 70
+    assert explain(legs[1]) == (
+        "Zakelijk: overnachting elders, niet verder dan thuis ↔ deze plek (70 km, t/m 80 km)."
+    )
+
+
+def test_f_night_elsewhere_longer_than_from_home_asks():
+    day = date(2026, 12, 15)
+    legs, segments = run(
+        day,
+        [
+            ("00:00", "16:30", "home", START_KM),
+            ("17:10", "32:00", "friend", START_KM + 40),
+            ("33:30", "40:30", "client", START_KM + 135),  # 95 km: more than 70 + 10.5
+        ],
+        locations=WITH_FRIEND,
+    )
+    seg = segments[1]
+    assert (seg.reason, seg.question) == (Reason.NIGHT_LONGER, Question.DETOUR_OR_PRIVATE_STOP)
+    assert legs[1].status is LegStatus.NEEDS_CONFIRMATION
+    assert legs[1].business_km == 70
+    apply_answer(seg, Answer.DETOUR)
+    assert legs[1].business_km == 95
+
+
+def test_f_evening_at_a_private_place_waits_for_the_night():
+    # client -> friend, still parked there: no night yet, so nothing counts until the car moves
+    legs, segments = run(
+        WORKDAY,
+        [
+            ("00:00", "07:30", "home", START_KM),
+            ("08:30", "16:30", "client", START_KM + 70),
+            ("17:10", "23:00", "friend", START_KM + 100),
+        ],
+        locations=WITH_FRIEND,
+    )
+    assert segments[-1].reason is Reason.NO_BUSINESS_PLACE
+    assert business(legs) == 70
+
+
+def test_f_hotel_between_two_client_days():
+    # client -> unknown hotel -> client: both rides count like the commute from home
+    day = date(2026, 12, 15)
+    legs, segments = run(
+        day,
+        [
+            ("00:00", "07:30", "home", START_KM),
+            ("08:30", "17:00", "client", START_KM + 70),
+            ("17:20", "32:00", "unknown", START_KM + 85),
+            ("32:20", "40:00", "client", START_KM + 100),
+        ],
+    )
+    assert [s.reason for s in segments] == [Reason.FITS, Reason.NIGHT, Reason.NIGHT]
+    assert [int(leg.business_km) for leg in legs] == [70, 15, 15]
 
 
 def test_f_night_shift_with_a_stop_on_the_way_back():

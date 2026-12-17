@@ -1,6 +1,6 @@
 import email
 import json
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import boto3
 import pytest
@@ -206,6 +206,13 @@ def test_report_handler_uploads_and_mails(aws, dynamodb_table, monkeypatch):
         [manual(date(2026, 12, 3), 140)],
     )  # fmt: skip
     assert report.handler({"year": 2026, "month": 12}, None, store=store)["jaaroverzicht_attached"]
+    assert store.settings().closed_through is None  # a resend or a given month closes nothing
+
+    result = report.handler({}, None, store=store)  # the monthly run closes the month before last
+    first = datetime.now(report.AMSTERDAM).date().replace(day=1)
+    before_last = (first - timedelta(days=1)).replace(day=1) - timedelta(days=1)
+    assert store.settings().closed_through == before_last
+    assert result["closed_through"] == before_last.isoformat()
 
 
 def test_mail_body_lists_unknown_places_and_weekend_trips():

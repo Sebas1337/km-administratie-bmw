@@ -114,6 +114,7 @@ OK_MESSAGES = {
     "stamdata": "Opgeslagen; de ritten van de afgelopen maand zijn opnieuw berekend.",
     "plek": "Plek opgeslagen; de ritten vanaf vorige maand zijn opnieuw berekend.",
     "gemaild": "De maandstaat wordt opnieuw gemaild.",
+    "afgesloten": "De maand is afgesloten; de ritten veranderen niet meer.",
     "opgeslagen": "Opgeslagen.",
     "code": "Bevestig de koppeling op de BMW-pagina en kom dan hier terug.",
     "wacht": "BMW heeft de koppeling nog niet bevestigd. Rond het af op de BMW-pagina en "
@@ -395,6 +396,12 @@ class WebApp:
                     raise ActionError("Deze maandstaat is nog niet gemaild.")
                 self.resend_report(year, month)
                 return redirect(_with_ok(f"/maand/{year:04d}-{month:02d}", "gemaild"))
+            case path if m := re.fullmatch(r"/maand/(\d{4})-(\d{2})/afsluiten", path):
+                year, month = int(m.group(1)), int(m.group(2))
+                if not 1 <= month <= 12:
+                    return self.not_found(session)
+                actions.close_month(store, v, year, month, amsterdam_date(now))
+                return redirect(_with_ok(f"/maand/{year:04d}-{month:02d}", "afgesloten"))
             case "/correctie":
                 actions.correct(
                     store,
@@ -570,6 +577,10 @@ class WebApp:
         names = self._names()
         car = self._car_now() if (year, month) == self._this_month() else None
         sent = self.store.sent_report(self.vehicle, year, month)
+        closed_through = self.store.settings().closed_through
+        end = actions.month_end(year, month)
+        closed = closed_through is not None and end <= closed_through
+        closable = not closed and end < amsterdam_date(self.now())
         changed = (
             sent is not None
             and m is not None
@@ -590,6 +601,8 @@ class WebApp:
             car=car,
             sent=sent,
             changed=changed,
+            closed=closed,
+            closable=closable,
             describe=lambda legs: describe(legs, names),
             per_trip=req.query.get("weergave") == "ritten",
             ok=OK_MESSAGES.get(req.query.get("ok", "")),
@@ -619,6 +632,7 @@ class WebApp:
     def day(self, req: Request, session: Session, day: date) -> Response:
         legs = self.store.legs(self.vehicle, day, day)
         names = self._names()
+        closed = actions.is_closed(self.store, day)
         notes = self.store.day_notes(self.vehicle, day, day)
         overrides = self.store.overrides(self.vehicle)
         segment_ids = {leg.segment_id for leg in legs if leg.segment_id}
@@ -667,6 +681,7 @@ class WebApp:
             answered=answered,
             overrides=overrides,
             overbooked=overbooked,
+            closed=closed,
             quick_trips=actions.quick_trips(self.store, self.vehicle, amsterdam_date(self.now())),
             WEEKEND=Question.WEEKEND.value,
             FLAG_MANUAL=FLAG_MANUAL,

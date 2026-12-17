@@ -5,7 +5,8 @@ affected days (manual legs are untouched). Confirmation answers (per
 segment) and manual corrections (per leg) live in their own store records and are re-applied
 on every run, so they survive re-derivation; questions older than CONFIRM_TIMEOUT_DAYS get
 status TIMED_OUT (the conservative default stands). Leg and segment ids are stable: vehicle +
-departure time of the (first) leg.
+departure time of the (first) leg. Days of a closed month (Settings.closed_through) are never
+rebuilt: what was paid out stays as it was.
 """
 
 from __future__ import annotations
@@ -27,7 +28,13 @@ FLAG_MANUAL = "manual_correction"
 
 
 def reprocess(store: Store, vehicle: str, first: date, last: date, now: datetime) -> list[Leg]:
-    """Rebuild the CarData legs dated first..last (Amsterdam days) and store them."""
+    """Rebuild the CarData legs dated first..last (Amsterdam days) and store them; days up to
+    Settings.closed_through are left alone."""
+    closed = store.settings().closed_through
+    if closed is not None and first <= closed:
+        first = closed + timedelta(days=1)
+        if first > last:
+            return []
     since = datetime.combine(first - timedelta(days=CONTEXT_DAYS), time(), AMSTERDAM)
     until = datetime.combine(last + timedelta(days=2), time(), AMSTERDAM)  # night shifts
     locations = store.locations()

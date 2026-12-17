@@ -9,6 +9,7 @@
 </div>
 <p><a href="/maand/{{ day.strftime('%Y-%m') }}">← terug naar {{ MONTHS[day.month] }}</a></p>
 {% for n in notes %}<p class="muted">Notitie: {{ n.text }}</p>{% endfor %}
+{% if closed %}<p><span class="badge">Afgesloten</span> Deze maand is afgesloten (uitbetaald): de ritten veranderen niet meer.</p>{% endif %}
 
 {% for q in questions %}{% include "_question.html" %}{% endfor %}
 
@@ -27,6 +28,7 @@
   {% if leg.id in overbooked %}<div><span class="badge">Let op</span> Je hebt voor deze dagen {{ overbooked[leg.id] }} km zelf toegevoegd, maar de auto reed in die tijd {{ leg.distance_km|km }} km.</div>{% endif %}
   {% if leg.note and leg.source == CARDATA %}<div class="muted">{{ leg.note }}</div>{% endif %}
   {% if leg.id in arrival_maps %}{{ static_map(arrival_maps[leg.id], leg.to_latlon) }}{% endif %}
+  {% if not closed %}
   {% if leg.question == WEEKEND and leg.segment_id == leg.id and leg.segment_id not in answered %}
   <form class="inline" method="post" action="/antwoord">
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="segment" value="{{ leg.segment_id }}">
@@ -76,6 +78,7 @@
     </form>
     {% endif %}
   </details>
+  {% endif %}
 </div>
 {% endfor %}
 
@@ -91,6 +94,7 @@
 </table></div>
 {% else %}<p class="muted">Geen metingen op deze dag.</p>{% endif %}
 
+{% if not closed %}
 <h2>Handmatige rit toevoegen</h2>
 <p class="muted">Voor als de auto geen gegevens gaf, bijvoorbeeld omdat BMW niet bereikbaar was. Telt volledig zakelijk.</p>
 {% if quick_trips %}
@@ -112,4 +116,5 @@
   <div><label>Notitie</label><input name="note" maxlength="200"></div>
   <div><button>Toevoegen</button></div>
 </form>
+{% endif %}
 {% endblock %}

@@ -170,11 +170,14 @@ geverifieerd tegen de broncode van drie community-clients (zie §12) en in de pr
 1. **Observation**: per poll `(polled_at, odometer_km, odometer_ts, lat, lon, loc_ts)`.
    Gebruik `odometer_ts` (moment waarop de auto het meldde), niet `polled_at`.
 2. **ParkingEpisode**: opeenvolgende observaties met dezelfde kilometerstand = auto staat stil,
-   op positie `(lat, lon)` van de observatie, van `first_seen` (= `odometer_ts` van de eerste
+   op de positie `(lat, lon)` die de auto het **vaakst** meldde (bij gelijke stand de laatste), van `first_seen` (= `odometer_ts` van de eerste
    observatie: moment van melden bij parkeren) tot `last_seen` (= `polled_at` van de laatste
    observatie: het laatste moment waarop we weten dat hij er nog stond; `odometer_ts` blijft bij
    stilstand gelijk en kan dat niet vertellen).
-   Gematcht aan een `Location` als de afstand ≤ `radius_m` (default 200 m).
+   Gematcht aan een `Location` als de afstand ≤ `radius_m` (default 200 m). Niet de eerste
+   meting: de teller kan zijn laatste kilometer al halen vóór de parkeerplek, en de auto kan na
+   vertrek nog een meting doen binnen dezelfde kilometer; zolang hij stilstaat, herhaalt elke
+   poll de parkeerplek.
 3. **Leg**: tussen twee opeenvolgende episodes: `distance_km = odometer(ep2) − odometer(ep1)`,
    `from = ep1.location`, `to = ep2.location`, `departed_after = ep1.last_seen`,
    `arrived_at = ep2.first_seen`. Een leg kan onzichtbare tussenstops (< 1 uur) bevatten; dat is
@@ -210,6 +213,8 @@ kortere stops in de kilometers van de leg zitten.
 Er wordt per **segment** geclassificeerd: een reeks legs tussen twee stops op een
 thuis/klant/zakelijk-locatie (de *zakelijke plekken*), met nul of meer stops op andere plekken
 ertussen. Eén leg = regel 1/2; meer legs = regel 3; geen zakelijk paar (of begin = eind) = regel 5.
+Een **nacht** op een andere plek (bij iemand thuis, een hotel) beëindigt het segment ook: de auto
+kwam er op een eerdere dag aan dan hij vertrok. Zo'n overnachtingsplek telt als thuis (regel 9).
 
 Stamdata (TOML, zie `data/samples/stamdata.example.toml`, of via de webinterface):
 
@@ -245,6 +250,7 @@ Regels, in volgorde:
 | 6 | Weekend of feestdag, ook bij een klant of zakelijke plek | **Privé**, geen vraag. Op de dagpagina staat bij ritten met een klant/zakelijke plek de knop *Toch zakelijk*: dan geldt regel 1–3 alsof het een werkdag is. Deze ritten staan als vangnet in de maandmail. |
 | 7 | Dag met gereden km maar zonder enkele zakelijke leg, op een werkdag | Informatieve melding "gemist?" (geen vergoeding zonder bevestiging). Alleen per mail als dat in Instellingen aanstaat (standaard uit). |
 | 8 | Rit over een gat in de metingen (§7.1 punt 5) | Past hij bij `E`: regel 1, alle km. Anders zakelijk = `E` (zonder `E`: hemelsbreed), rest privé, **geen omwegvraag**. Zo'n leg telt niet mee voor `E`. Heb je voor een dag van het gat zelf ritten toegevoegd, dan telt de leg als **privé**: jij neemt het gat over. Mail: zie §9. |
+| 9 | Tussen een klant/zakelijke plek en een plek waar de auto de nacht doorbracht (in beide richtingen, bijv. vriend → klant de volgende ochtend) | De overnachtingsplek telt als thuis: vergeleken met `E(thuis, klant)` (zonder `E`: hemelsbreed, naar beneden afgerond). Past het: **zakelijk**, alle km. Langer: zakelijk = die afstand; bij één leg met de vraag *Omweg* / *Privé-stop*, bij tussenstops of een gat zonder vraag. Thuis → overnachtingsplek en overnachtingsplek → thuis vallen onder regel 5. Staat de auto er 's avonds nog, dan is de nacht nog niet zeker en geldt regel 5 tot hij vertrekt. |
 
 Elke rit krijgt een korte **uitleg** van de regel die gold (dagpagina en Excel-tabblad "Ritten"),
 bijvoorbeeld "Zakelijk: 70 km, verwacht 69 ± 10", "Privé: geen klant of zakelijke plek",
@@ -267,7 +273,8 @@ Stamdata voor de voorbeelden (verzonnen): `home`, `client` (hemelsbreed 50 km va
 | D. Korte onzichtbare stop | 71; client→home 73 | 73 past | **144** |
 | E. Dag zonder auto | geen kilometerstandwijziging | niets | **0** |
 | F. Nachtdienst | home→client 2 jul 20:10 (70); client→home 3 jul 08:30 (70) | één dag, 2 jul | **140** op 2 jul |
-| F'. Nacht elders | home→client 70; client→onbekend 68 (stop 18:12 – volgende dag 08:00); onbekend→home 14 | regel 3 (één segment), maar de laatste leg op dag 2 | **138** op dag 1, **2** op dag 2 |
+| F'. Nacht elders | home→client 70; client→onbekend 68 (stop 18:12 – volgende dag 08:00); onbekend→home 14 | de nacht splitst: client→onbekend regel 9 (68 ≤ 80), onbekend→home regel 5; de laatste leg op dag 2 | **138** op dag 1, **0** op dag 2 |
+| F''. Nacht bij een vriend | dag 1 home→vriend 40 (privéplek, 17:10 – volgende dag 08:00); dag 2 vriend→client 35; client→home 70 | home→vriend regel 5; vriend→client regel 9 (35 ≤ 80); client→home regel 1 | **0** op dag 1, **105** op dag 2 |
 | G. Onbekende omweg zonder zichtbare stop | 71; client→home 96 | regel 2, vraag; default `E` | **141** (of 167 na *Omweg*) |
 | H. Weekend bij klant | zaterdag 70; 70 | regel 6: privé, geen vraag; in de maandmail | **0** (140 na *Toch zakelijk*) |
 | I. Privé-dag | home→onbekend 23; onbekend→home 23 | regel 5: privé, geen vraag; in *Onbekende plekken* | **0** |
@@ -302,6 +309,8 @@ een eigen partitie). Lokaal dezelfde records als JSON in SQLite.
 - **SentReport**: `year`, `month`, `sent_at`, `business_km`, `amount_cents`: wat er in de maandmail
   stond, om "gewijzigd na verzending" te kunnen tonen (§9).
 - **Antwoorden en correcties**: eigen records per segment resp. leg (§9).
+- **Settings** (Instellingen): uitleesvenster, "gemist?"-mail en `closed_through`: de laatste dag
+  van de laatst afgesloten maand (§9, *Maand afsluiten*).
 - **QuotaCounter**: per UTC-dag, `used`.
 - **Secrets** (Secrets Manager, niet in DynamoDB): `client_id`, tokens, `vin`, container id.
 
@@ -345,6 +354,15 @@ Dezelfde twee lijsten staan op de maandpagina.
 Wat er gemaild is, wordt bewaard (`SentReport`). Wijkt de maandstaat later af (bijv. na het opslaan
 van een plek als klant), dan toont de maandpagina "gewijzigd na verzending" met de knop
 *Opnieuw mailen* (zelfde mail, "gecorrigeerd" in het onderwerp).
+
+**Maand afsluiten**: is een maand uitbetaald, dan sluit de knop *Uitbetaald: maand afsluiten* op de
+maandpagina hem af, samen met alle eerdere maanden. Een maand na afloop gebeurt dat vanzelf: de
+maandjob van de 1e sluit de maand van twee maanden terug (op 1 december: oktober). Een afgesloten
+dag wordt nooit meer opnieuw berekend (ook niet door het 31-dagenvenster van de dagelijkse mail of
+het opslaan van een plek), en antwoorden, correcties, handmatige ritten en het tarief van dat jaar
+liggen vast. De knop weigert zolang er vragen openstaan; bij automatisch afsluiten houden die hun
+default (`timed_out`). Heropenen kan alleen met `kmlog afsluiten JJJJ-MM --heropen` (opent die maand
+en alle latere).
 
 **Ritten**: dezelfde legs één per regel, om in te zien — de declaratie blijft per dag. Per rit:
 datum, "vertrokken na" (laatste poll waarin de auto nog stond; het echte vertrek ligt daartussen) en
@@ -502,6 +520,9 @@ tijdstempels.
 | 2026-10-27 | Rit over een gat (3+ gemiste polls tussen vertrek en aankomst): aankomstdag, zakelijk hooguit `E`, geen vraag; telt niet mee voor `E` | Een BMW-storing van vr 19:00 tot ma 10:00 gaf één leg thuis → klant van 93 km op vrijdag met een omwegvraag: verkeerde dag, en *Omweg* zou 24 km privé declareren. De aankomst is het enige vaste moment. De oude regel 8 (dagdelta vs legs) was nooit gebouwd en zag dit niet: de leg overbrugt het gat. Een tweede bron (CarPlay-opdracht op de telefoon) bewust niet. |
 | 2026-10-27 | Bij een gat: mail op de avond zelf als BMW nog niet bereikbaar is (werkdag, 3+ gemiste polls), en één mail met de km zodra de metingen terug zijn; geen mail als de km-stand gelijk bleef | Alleen wie reed weet wat zakelijk was, en dat liefst dezelfde dag. Zonder verandering in de km-stand is er niets te melden. |
 | 2026-10-27 | Nachtdienstregel (rit op de dag van vertrek van huis) alleen na een nacht bij een klant/zakelijke plek; na een nacht elders krijgt de volgende leg zijn eigen dag; tijden op een andere dag dan de rit tonen de datum | Klant → onbekende plek (overnacht) → thuis de volgende ochtend stond helemaal op maandag, en de dagpagina toonde alleen "08:00", alsof het maandagochtend was. Ook een hotelnacht bij een meerdaagse klus schoof dag 2 naar dag 1. Het segment (regel 3) blijft één geheel; alleen de dag van de leg verandert. |
+| 2026-12-17 | Positie van een stilstand = de vaakst gemelde positie (bij gelijke stand de laatste), niet de eerste | 9 dec: de teller haalde zijn laatste km 217 m vóór de parkeerplek; die eerste meting lag buiten de straal van de klant (200 m), waardoor beide ritten privé werden. De laatste meting heeft hetzelfde probleem bij vertrek; zolang de auto stilstaat herhaalt elke poll de parkeerplek. |
+| 2026-12-17 | Een nacht op een privé- of onbekende plek beëindigt het segment; zo'n plek telt als thuis: de rit ervandaan of erheen naar een klant/zakelijke plek is zakelijk tot `E(thuis, klant)` + marge (regel 9) | 15–16 dec: thuis → vriend ('s avonds) → klant (volgende ochtend) was één segment met regel 3, zodat de privérit naar de vriend 15 zakelijke km op een vrije dag kreeg en de rit naar de klant 8 km privé. Ritten naar en van een zakelijk adres horen zakelijk te zijn; het maximum houdt een rit van de klant naar een verre (vakantie)bestemming binnen de normale woon-werkafstand. Binnen één dag blijft regel 3 (gunstiger: klant → borrel → thuis telt de hele `E`). Ook een hotel tussen twee klantdagen telt nu zakelijk. Vervangt "het segment blijft één geheel" van 2026-10-27. |
+| 2026-12-17 | Maand afsluiten: knop op de maandpagina, automatisch een maand na afloop; daarna nooit meer herberekenen; heropenen alleen via de CLI | Wat de BV heeft uitbetaald mag niet meer verschuiven. Het 31-dagenvenster van de dagelijkse mail en *Plek opslaan* (vanaf de vorige maand) herberekenden een al gemailde maand, en een nieuwe regel zou dat ook doen (de nachtregel veranderde 27 okt). Niet afsluiten bij het mailen zelf: de lijsten in de maandmail (onbekende plekken, weekendritten) zijn juist bedoeld om die maand nog te corrigeren. Een afgesloten maand sluit ook alle eerdere af, zoals een boekhoudperiode; één datum (`closed_through`) is genoeg. Het tarief van een jaar met een afgesloten maand ligt vast, want het bedrag wordt bij het tonen berekend. |
 | 2026-10-27 | Handmatige rit op een dag van een gat = jij neemt het gat over: de leg erover telt als privé | Anders telt de rit dubbel (handmatig + `E` op de leg). Km aftrekken van de leg is lastiger uit te leggen en levert in geen geval meer op. Waarschuwing als de handmatige km de gereden km overschrijden. |
 | 2026-10-21 | Achter CloudFront: geheime header `X-Origin-Verify`, de app weigert verzoeken zonder; web-Lambda met gereserveerde concurrency 5 | De kale Function URL is dan geen omweg meer, en een vloed verzoeken kost hooguit wat CloudFront-verzoeken in plaats van opschalende Lambdas. Cloudflare als proxy afgewezen: het pakt het verkeer uit (eigen certificaat) en beschermt alleen de route via het domein. |
 | 2026-11-03 | Maandstaat en jaaroverzicht ook als PDF, naast de Excel, met een eigen kleine schrijver op de standaardbibliotheek; tekens buiten WinAnsi worden vervangen | Boekhoudprogramma's (bijv. Exact Online) nemen een PDF als bijlage bij een boeking, geen .xlsx; een PDF is ook het archiefstuk. Eén `Maandstaat` voor beide formaten. reportlab maakte de zip 8 MB groter (~1 → ~9 MB): 6,3 MB daarvan is Pillow met 18 native bibliotheken, door reportlab altijd geïmporteerd terwijl de PDF geen afbeeldingen heeft. Lichtere pakketten vielen af (pdfme crasht op € en →, borb is AGPL, fpdf2 heeft ook Pillow nodig). Een vaste tabel met tekst is goed zelf te schrijven (`report/pdfwriter.py`). Ingebedde lettertypen zijn daarmee bewerkelijk; de spelling van een enkele buitenlandse naam weegt daar niet tegen op. Is ooit een afbeelding of volledige Unicode nodig, dan is reportlab de overstap: alleen `report/pdf.py` verandert. |

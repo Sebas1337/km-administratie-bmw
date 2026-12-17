@@ -20,6 +20,7 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from pathlib import Path
 
+from ..actions import auto_close
 from ..derive import AMSTERDAM
 from ..model import SentReport
 from ..report.maandstaat import MONTHS, WEEKDAYS, Maandstaat, write_jaaroverzicht, write_maandstaat
@@ -181,5 +182,8 @@ def handler(event, context, *, store: Store | None = None, s3=None, ses=None) ->
         web_url=env("WEB_URL", "") or None,
         corrected=bool(event.get("corrected")),
     )
+    if "year" not in event:  # the monthly run, not a resend: close the month before last
+        closed = auto_close(store, env("VEHICLE_ID", "car"), datetime.now(AMSTERDAM).date())
+        result["closed_through"] = closed.isoformat() if closed else None
     log_event(**result)
     return result

@@ -5,6 +5,8 @@
     kmlog jaaroverzicht 2026           -> data/reports/2026/jaaroverzicht-2026.xlsx
     kmlog maandstaat 2026 9 --pdf      -> data/reports/2026/2026-09.pdf (ook: --out x.pdf)
     kmlog vergelijk 2026-10-01 2026-10-31   ritten opnieuw indelen op een kopie, verschillen tonen
+    kmlog afsluiten 2026-10            oktober (en eerder) afsluiten; zonder maand: tonen
+    kmlog afsluiten 2026-10 --heropen  oktober (en later) weer openen
 
 Everything lives in a local SQLite database (default data/kmlog.sqlite, gitignored), or with
 `--store dynamodb` in the AWS table (default kmlog-data; AWS credentials from the environment):
@@ -134,6 +136,30 @@ def cmd_vergelijk(args, store: Store) -> None:
     print(f"{len(changes)} rit(ten) anders; zakelijk {delta:+} km (niets opgeslagen)")
 
 
+def cmd_afsluiten(args, store: Store) -> None:
+    from datetime import UTC, datetime
+
+    from .actions import ActionError, close_month, reopen_month
+    from .derive import amsterdam_date
+
+    try:
+        if args.month is None:
+            pass
+        elif args.heropen:
+            reopen_month(store, args.month.year, args.month.month)
+        else:
+            today = amsterdam_date(datetime.now(UTC))
+            close_month(store, args.vehicle, args.month.year, args.month.month, today)
+    except ActionError as e:
+        sys.exit(str(e))
+    closed = store.settings().closed_through
+    print(f"Afgesloten t/m {closed:%d-%m-%Y}." if closed else "Geen maand afgesloten.")
+
+
+def _month(text: str) -> date:
+    return date.fromisoformat(f"{text}-01")
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="kmlog", description="Kilometeradministratie")
     parser.add_argument("--version", action="version", version=f"kmlog {VERSION}")
@@ -176,6 +202,13 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("first", type=date.fromisoformat, metavar="van (YYYY-MM-DD)")
     p.add_argument("last", type=date.fromisoformat, metavar="tot en met")
     p.set_defaults(func=cmd_vergelijk)
+
+    p = sub.add_parser(
+        "afsluiten", help="maand afsluiten (uitbetaald): ritten worden niet meer herberekend"
+    )
+    p.add_argument("month", type=_month, nargs="?", metavar="YYYY-MM")
+    p.add_argument("--heropen", action="store_true", help="deze en latere maanden weer openen")
+    p.set_defaults(func=cmd_afsluiten)
 
     args = parser.parse_args(argv)
     args.target = args.db if args.store == "sqlite" else f"dynamodb:{args.table}"
