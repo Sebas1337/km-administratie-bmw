@@ -9,6 +9,9 @@ GitHub Release (`lambda.zip`); installeren, bijwerken of terugzetten gaat met
 
 ### Opgelost
 - `kmlog vergelijk` toonde de ritten van een afgesloten maand als verdwenen.
+- De uitleg bij een rit noemt je antwoord ("Bevestigd: alle 84 km zakelijk."), een vraag zonder
+  antwoord ("Niet beantwoord: …") en een correctie ("Gecorrigeerd: 70 van 70 km zakelijk.").
+  Voorheen bleef de tekst van vóór het antwoord staan.
 
 ## [0.7.0] - 2026-12-17
 

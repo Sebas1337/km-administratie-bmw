@@ -131,3 +131,14 @@ def test_manual_trip_takes_over_a_poll_gap():
 
     actions.delete_manual_trip(store, "car", trip.id, monday, now)
     assert business(store.legs("car", monday, monday)) == 139
+
+
+def test_manual_correction_is_explained():
+    from kmlog.classify import explain
+
+    store = seeded(SqliteStore())
+    store.put_observations(observations(WORKDAY, normal_day(70)))
+    leg = rederive(store, "car", EVENING)[1]
+    actions.correct(store, "car", leg.id, WORKDAY, Decimal(50), "file", EVENING)
+    corrected = store.legs("car", WORKDAY, WORKDAY)[1]
+    assert explain(corrected) == "Gecorrigeerd: 50 van 70 km zakelijk."

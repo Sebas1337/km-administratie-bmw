@@ -40,6 +40,7 @@ WORK_TYPES = {LocationType.CLIENT, LocationType.BUSINESS}
 FLAG_WEEKEND_OR_HOLIDAY = "weekend_or_holiday"
 FLAG_IMPLAUSIBLE = "implausible"
 FLAG_NO_ROUTE = "no_route"  # before v0.3.0; still on stored legs outside the re-derive window
+FLAG_MANUAL = "manual_correction"  # set by process.apply_override
 
 
 class Question(StrEnum):
@@ -505,6 +506,16 @@ def moment(ts: datetime) -> str:
 
 def _explain_reason(leg: Leg) -> str:
     e, crow = leg.expected_km, leg.crow_km
+    km, business = int(leg.distance_km), int(leg.business_km)
+    if FLAG_MANUAL in leg.flags:
+        return f"Gecorrigeerd: {business} van {km} km zakelijk."
+    if leg.question in (Question.DETOUR_OR_PRIVATE_STOP, Question.BUSINESS_OR_PRIVATE):
+        if leg.status is LegStatus.CONFIRMED:
+            if business == km:
+                return f"Bevestigd: alle {km} km zakelijk."
+            return f"Bevestigd: zakelijk telt {business} km, de rest is privé."
+        if leg.status is LegStatus.TIMED_OUT:
+            return f"Niet beantwoord: zakelijk telt {business} km, de rest is privé."
     match leg.reason:
         case Reason.FITS:
             return f"Zakelijk: past bij de verwachte {e} km (t/m {int(e + margin(e))} km)."
