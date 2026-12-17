@@ -68,11 +68,14 @@ class Settings:
     (Europe/Amsterdam hours, both ends included; end < start runs past midnight).
     `mail_missed_days`: include rule 7 ("gemist?") days in the daily mail; off by default,
     because every private drive on a workday would otherwise give a mail with nothing to answer.
+    `closed_through`: last day of the last closed month (paid out): legs up to and including
+    it are never re-derived or changed again (ONTWERP §9, "Maand afsluiten").
     """
 
     poll_start_hour: int = 6
     poll_end_hour: int = 23
     mail_missed_days: bool = False
+    closed_through: date | None = None
 
     @property
     def poll_hours(self) -> list[int]:
@@ -196,6 +199,8 @@ class Leg:
     odometer_from: int | None = None
     odometer_to: int | None = None
     waypoints: list[Waypoint] = field(default_factory=list)
+    # when the car arrived where this leg starts (a night there splits the segment, §7.2)
+    parked_since: datetime | None = None
 
     @property
     def imported(self) -> bool:

@@ -4,7 +4,9 @@ Rules:
 - A ParkingEpisode is a run of consecutive observations with the same odometer value.
   `first_seen` is the odometer_ts of the first observation (when the car reported the stop);
   `last_seen` is the polled_at of the last one (the last moment we know it was still parked —
-  odometer_ts stays frozen while parked, so it cannot tell us that).
+  odometer_ts stays frozen while parked, so it cannot tell us that). Its position is the one
+  reported most often (parked_position): a reading just before parking or just after leaving
+  has the same odometer but lies up to a kilometre away (2026-12-09: 217 m, outside the radius).
 - A pass-through point is an episode at an unknown place that is not a proven stop: it stood
   there for less than MIN_STOP (one poll whose odometer_ts is
   only minutes old: the car was awake, i.e. driving). The i4 also reports while driving
@@ -28,6 +30,7 @@ from __future__ import annotations
 
 import math
 from bisect import bisect_left
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -83,18 +86,29 @@ def match_location(
     return best[1] if best else None
 
 
+def parked_position(seen: list[tuple[float, float]]) -> tuple[float, float]:
+    """Where the car stood: the position reported most often, the latest on a tie. The first
+    reading can come in just before parking and the last one just after leaving, both less than
+    a kilometre away (the odometer has not moved yet); while parked every poll repeats the
+    parked position."""
+    counts = Counter(seen)
+    top = max(counts.values())
+    return next(pos for pos in reversed(seen) if counts[pos] == top)
+
+
 def derive_episodes(
     observations: Iterable[Observation], locations: Iterable[Location] = ()
 ) -> list[ParkingEpisode]:
     locations = list(locations)
     obs = sorted(observations, key=lambda o: o.polled_at)
     episodes: list[ParkingEpisode] = []
+    positions: list[list[tuple[float, float]]] = []  # reported positions per episode
     for o in obs:
         current = episodes[-1] if episodes else None
         if current is not None and current.odometer_km == o.odometer_km:
             current.last_seen = max(current.last_seen, o.polled_at)
-            if current.lat is None and o.lat is not None:
-                current.lat, current.lon = o.lat, o.lon
+            if o.lat is not None and o.lon is not None:
+                positions[-1].append((o.lat, o.lon))
             continue
         if current is not None and o.odometer_km < current.odometer_km:
             raise ValueError(
@@ -111,7 +125,10 @@ def derive_episodes(
                 last_seen=o.polled_at,
             )
         )
-    for ep in episodes:
+        positions.append([(o.lat, o.lon)] if o.lat is not None and o.lon is not None else [])
+    for ep, seen in zip(episodes, positions, strict=True):
+        if seen:
+            ep.lat, ep.lon = parked_position(seen)
         loc = match_location(ep.lat, ep.lon, locations, amsterdam_date(ep.first_seen))
         ep.location_id = loc.id if loc else None
         ep.pass_through = pass_through_reason(ep)
@@ -210,6 +227,7 @@ def derive_legs(
                 odometer_to=ep2.odometer_km,
                 waypoints=between.get(i, []),
                 flags=[FLAG_POLL_GAP] if gap else [],
+                parked_since=ep1.first_seen,
             )
         )
     return legs

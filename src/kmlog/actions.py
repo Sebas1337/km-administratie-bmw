@@ -42,6 +42,96 @@ class ActionError(ValueError):
     """Invalid user input; the message is shown to the user (Dutch)."""
 
 
+MONTH_NAMES = (
+    "",
+    "januari",
+    "februari",
+    "maart",
+    "april",
+    "mei",
+    "juni",
+    "juli",
+    "augustus",
+    "september",
+    "oktober",
+    "november",
+    "december",
+)
+
+
+def month_end(year: int, month: int) -> date:
+    return (date(year, month, 28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+
+
+def is_closed(store: Store, day: date) -> bool:
+    closed = store.settings().closed_through
+    return closed is not None and day <= closed
+
+
+def ensure_open(store: Store, *days: date) -> None:
+    """Refuse to change a day of a closed (paid out) month."""
+    for day in days:
+        if is_closed(store, day):
+            raise ActionError(
+                f"{MONTH_NAMES[day.month].capitalize()} {day.year} is afgesloten: "
+                "die ritten veranderen niet meer."
+            )
+
+
+def _set_closed_through(store: Store, day: date | None) -> Settings:
+    settings = dataclasses.replace(store.settings(), closed_through=day)
+    store.put_settings(settings)
+    return settings
+
+
+def close_month(store: Store, vehicle: str, year: int, month: int, today: date) -> date:
+    """Close a month (and every month before it) once it is paid out: its legs are never
+    re-derived or changed again. Refused while it has open questions."""
+    end = month_end(year, month)
+    if end >= today:
+        raise ActionError("Alleen een voorbije maand kan worden afgesloten.")
+    current = store.settings().closed_through
+    if current is not None and end <= current:
+        return current
+    start = current + timedelta(days=1) if current else date(year, month, 1)
+    open_ = open_questions(store.legs(vehicle, start, end))
+    if open_:
+        raise ActionError(
+            f"Er staan nog {len(open_)} vragen open tot en met eind "
+            f"{MONTH_NAMES[month]}; beantwoord die eerst."
+        )
+    _set_closed_through(store, end)
+    return end
+
+
+def auto_close(store: Store, vehicle: str, today: date) -> date | None:
+    """Close the month that ended more than a month ago (the monthly job, on the 1st). Its
+    questions are long past CONFIRM_TIMEOUT_DAYS; any still open keep their default."""
+    end = today.replace(day=1) - timedelta(days=1)  # end of last month
+    end = end.replace(day=1) - timedelta(days=1)  # end of the month before
+    current = store.settings().closed_through
+    if current is not None and end <= current:
+        return None
+    start = current + timedelta(days=1) if current else end - timedelta(days=HISTORY_DAYS)
+    for leg in store.legs(vehicle, start, end):
+        if leg.status is LegStatus.NEEDS_CONFIRMATION:
+            leg.status = LegStatus.TIMED_OUT
+            store.put_leg(leg)
+    _set_closed_through(store, end)
+    return end
+
+
+def reopen_month(store: Store, year: int, month: int) -> date | None:
+    """Open a month (and every later one) again; only from the command line."""
+    current = store.settings().closed_through
+    first = date(year, month, 1)
+    if current is None or current < first:
+        raise ActionError(f"{MONTH_NAMES[month].capitalize()} {year} is niet afgesloten.")
+    before = first - timedelta(days=1)
+    _set_closed_through(store, before)
+    return before
+
+
 @dataclass
 class OpenQuestion:
     segment_id: str
@@ -111,12 +201,14 @@ def answer(store: Store, vehicle: str, segment_id: str, value: str, now: datetim
         raise ActionError("Onbekend antwoord.") from e
     if not question or parsed not in OPTIONS[Question(question)]:
         raise ActionError("Dit antwoord past niet bij deze vraag.")
+    ensure_open(store, *(leg.date for leg in legs))
     store.put_answer(vehicle, segment_id, parsed.value, now)
     _reprocess_around(store, vehicle, legs, now)
 
 
 def undo_answer(store: Store, vehicle: str, segment_id: str, now: datetime) -> None:
     legs = segment_legs(store, vehicle, segment_id)
+    ensure_open(store, *(leg.date for leg in legs))
     store.delete_answer(vehicle, segment_id)
     _reprocess_around(store, vehicle, legs, now)
 
@@ -148,6 +240,7 @@ def correct(
     now: datetime,
 ) -> None:
     leg = _find_leg(store, vehicle, leg_id, day)
+    ensure_open(store, leg.date)
     if business_km > leg.distance_km:
         raise ActionError(f"Zakelijk kan niet meer zijn dan de gereden {int(leg.distance_km)} km.")
     if leg.source is LegSource.CARDATA:
@@ -170,6 +263,7 @@ def correct(
 
 
 def undo_correction(store: Store, vehicle: str, leg_id: str, day: date, now: datetime) -> None:
+    ensure_open(store, day)
     store.delete_override(vehicle, leg_id)
     reprocess(store, vehicle, day, day, now)
 
@@ -183,6 +277,7 @@ def add_manual_trip(
     note: str | None,
     now: datetime,
 ) -> Leg:
+    ensure_open(store, day)
     if km <= 0:
         raise ActionError("Een handmatige rit heeft minstens 1 km.")
     if not description.strip():
@@ -205,6 +300,7 @@ def add_manual_trip(
 
 def delete_manual_trip(store: Store, vehicle: str, leg_id: str, day: date, now: datetime) -> None:
     leg = _find_leg(store, vehicle, leg_id, day)
+    ensure_open(store, leg.date)
     if leg.source is not LegSource.MANUAL or leg.imported:
         raise ActionError("Alleen handmatige ritten kunnen worden verwijderd.")
     store.delete_leg(leg)
@@ -376,6 +472,7 @@ def save_rate(store: Store, *, year: int, euros: str) -> Rate:
         raise ActionError("Vergoeding per km: tussen € 0,01 en € 9,99, in hele centen.")
     if not 2000 <= year <= 2100:
         raise ActionError("Ongeldig jaar.")
+    _ensure_rate_open(store, year)
     rate = Rate(year, int(cents))
     store.put_rate(rate)
     return rate
@@ -384,7 +481,18 @@ def save_rate(store: Store, *, year: int, euros: str) -> Rate:
 def delete_rate(store: Store, year: int) -> None:
     if store.rate(year) is None:
         raise ActionError("Voor dat jaar is geen tarief ingesteld.")
+    _ensure_rate_open(store, year)
     store.delete_rate(year)
+
+
+def _ensure_rate_open(store: Store, year: int) -> None:
+    """A rate counts for its year and later years without one: a closed month in that range
+    would change its amount."""
+    closed = store.settings().closed_through
+    if closed is not None and year <= closed.year:
+        raise ActionError(
+            f"De vergoeding van {year} hoort bij een afgesloten maand en kan niet meer veranderen."
+        )
 
 
 def save_poll_window(store: Store, *, start_hour: int, end_hour: int, quota_limit: int) -> Settings:
@@ -398,7 +506,9 @@ def save_poll_window(store: Store, *, start_hour: int, end_hour: int, quota_limi
             f"Dat zijn {polls} metingen per dag; er passen er {room} in het dagquotum. "
             "Kies een korter venster."
         )
-    store.put_settings(dataclasses.replace(current, **dataclasses.asdict(settings)))
+    store.put_settings(
+        dataclasses.replace(current, poll_start_hour=start_hour, poll_end_hour=end_hour)
+    )
     return settings
 
 

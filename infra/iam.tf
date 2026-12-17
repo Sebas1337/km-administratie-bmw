@@ -46,7 +46,7 @@ data "aws_iam_policy_document" "report" {
   }
   statement {
     sid       = "Data"
-    actions   = ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem"] # PutItem: what was mailed
+    actions   = ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem"] # PutItem: what was mailed, closing a month
     resources = [aws_dynamodb_table.data.arn]
   }
   statement {

@@ -35,6 +35,17 @@
 </div>
 {% endif %}
 
+{% if closed %}
+<p><span class="badge">Afgesloten</span> Deze maand is afgesloten: de ritten veranderen niet meer.</p>
+{% elif closable %}
+<div class="card">
+  <form class="inline" method="post" action="/maand/{{ '%04d-%02d'|format(year, month) }}/afsluiten">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary">Uitbetaald: maand afsluiten</button>
+  </form>
+  <div class="muted small">Daarna worden de ritten van deze en eerdere maanden nooit meer opnieuw berekend of gewijzigd. Een maand na afloop gebeurt dit vanzelf.</div>
+</div>
+{% endif %}
+
 {% if m is none %}
 <p class="muted">Vul eerst de auto en het tarief in bij <a href="/instellingen">Instellingen</a>.</p>
 {% else %}

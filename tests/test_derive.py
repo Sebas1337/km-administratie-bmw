@@ -119,3 +119,28 @@ def test_unknown_stop_seen_for_hours_is_a_stop():
     ]
     legs, _ = derive(readings)
     assert [leg.to_location for leg in legs] == [None, "home"]
+
+
+def test_reading_just_before_parking_does_not_move_the_stop():
+    # 2026-12-09: the odometer reached its final km 217 m before the parking spot, outside the
+    # client's radius; every later poll gave the parking spot
+    before_parking = (CLIENT.lat - 0.00195, CLIENT.lon)
+    client = (CLIENT.lat, CLIENT.lon)
+    readings = [
+        obs("07:00:00", 100, "06:00:00", (HOME.lat, HOME.lon)),
+        obs("09:00:00", 170, "08:58:56", before_parking),
+        *[obs(f"{h}:00:00", 170, "09:03:37", client) for h in range(10, 16)],
+    ]
+    legs, _ = derive(readings)
+    assert legs[0].to_location == "client"
+
+
+def test_reading_just_after_leaving_does_not_move_the_stop():
+    left = (HOME.lat + 0.003, HOME.lon)  # ~330 m on the way, same odometer km
+    readings = [
+        *[obs(f"0{h}:00:00", 100, "06:00:00", (HOME.lat, HOME.lon)) for h in range(6, 9)],
+        obs("09:00:00", 100, "08:59:40", left),
+        obs("11:00:00", 170, "10:00:00", (CLIENT.lat, CLIENT.lon)),
+    ]
+    legs, _ = derive(readings)
+    assert (legs[0].from_location, legs[0].to_location) == ("home", "client")

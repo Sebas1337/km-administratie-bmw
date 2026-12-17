@@ -3,7 +3,9 @@
 Classification works on segments rather than single legs: a segment is a run of legs between two
 stops at business places (home, client, business), with zero or more stops elsewhere in between
 (rule 3: client -> stop -> home). Leading/trailing legs that never reach such a place form a
-segment too.
+segment too. A night at any other place (a friend's, a hotel) also ends a segment: the trip
+between that place and a client or business place counts as business, up to the expected
+distance between home and that place (rule 9); the night place stands in for home.
 
 The reference for a trip between two business places is the expected distance E, learned from
 earlier plausible trips between them (`Distances`); there are no configured routes any more.
@@ -23,7 +25,7 @@ from datetime import date, datetime, timedelta
 from decimal import ROUND_FLOOR, Decimal
 from enum import StrEnum
 
-from .derive import AMSTERDAM, FLAG_POLL_GAP, distance_m, gap_days
+from .derive import AMSTERDAM, FLAG_POLL_GAP, amsterdam_date, distance_m, gap_days
 from .model import Classification, Leg, LegStatus, Location, LocationType
 
 CONFIRM_TIMEOUT_DAYS = 7
@@ -75,6 +77,8 @@ class Reason(StrEnum):
     WEEKEND = "weekend"  # rule 6
     GAP = "gap"  # rule 8: across a poll gap, longer than E + margin or no E yet
     GAP_MANUAL = "gap_manual"  # rule 8: the user added manual trips for the days of the gap
+    NIGHT = "night"  # rule 9: to/from a night elsewhere, within home <-> place
+    NIGHT_LONGER = "night_longer"  # rule 9: longer than home <-> place + margin
 
 
 @dataclass
@@ -170,6 +174,17 @@ class Distances:
             and self.locations[b].type in BUSINESS_TYPES
         )
 
+    def home(self, on: date) -> str | None:
+        """The home location active on `on` (rule 9 compares with home)."""
+        for loc in self.locations.values():
+            if (
+                loc.type is LocationType.HOME
+                and not (loc.active_from and on < loc.active_from)
+                and not (loc.active_to and on > loc.active_to)
+            ):
+                return loc.id
+        return None
+
     def crow_km(self, a: str, b: str) -> Decimal:
         la, lb = self.locations[a], self.locations[b]
         return Decimal(distance_m(la.lat, la.lon, lb.lat, lb.lon) / 1000)
@@ -231,15 +246,27 @@ def _spread(legs: list[Leg], business: Decimal, status: LegStatus) -> None:
         business -= part
 
 
+def stayed_overnight(leg: Leg) -> bool:
+    """The car spent a night where `leg` starts: it arrived there on an earlier day."""
+    return (
+        leg.parked_since is not None
+        and leg.departed_after is not None
+        and amsterdam_date(leg.parked_since) < amsterdam_date(leg.departed_after)
+    )
+
+
 def split_segments(legs: list[Leg], locations: dict[str, Location]) -> list[list[Leg]]:
+    """Split at every stop at a business place and at every night spent elsewhere."""
+
     def anchor(loc_id: str | None) -> bool:
         return loc_id in locations and locations[loc_id].type in BUSINESS_TYPES
 
     segments: list[list[Leg]] = []
     current: list[Leg] = []
-    for leg in legs:
+    for i, leg in enumerate(legs):
         current.append(leg)
-        if anchor(leg.to_location):
+        night = i + 1 < len(legs) and stayed_overnight(legs[i + 1])
+        if anchor(leg.to_location) or night:
             segments.append(current)
             current = []
     if current:
@@ -254,9 +281,13 @@ def _annotate_reason(legs: list[Leg], expected: int | None = None, crow: Decimal
 
 
 def classify_segment(
-    legs: list[Leg], distances: Distances, manual_days: frozenset[date] = frozenset()
+    legs: list[Leg],
+    distances: Distances,
+    manual_days: frozenset[date] = frozenset(),
+    night_after: bool = False,
 ) -> Segment:
-    seg = _classify_segment(legs, distances)
+    """`night_after`: the car spends the next night where the segment ends."""
+    seg = _classify_segment(legs, distances, night_after)
     # rule 8: manual trips on a day of the gap mean the user took over: the leg is private
     gap_legs = [leg for leg in legs if FLAG_POLL_GAP in leg.flags]
     if any(d in manual_days for leg in gap_legs for d in gap_days(leg)):
@@ -265,10 +296,36 @@ def classify_segment(
     return seg
 
 
-def _classify_segment(legs: list[Leg], distances: Distances) -> Segment:
+def _work_place(distances: Distances, loc_id: str | None) -> bool:
+    return loc_id in distances.locations and distances.locations[loc_id].type in WORK_TYPES
+
+
+def _night_work_place(legs: list[Leg], distances: Distances, night_after: bool) -> str | None:
+    """Rule 9: the client/business place of a segment that runs between it and a place where
+    the car spends a night (in either direction); None otherwise."""
+    start, end = legs[0].from_location, legs[-1].to_location
+    if night_after and _work_place(distances, start) and not distances.business_pair(start, end):
+        return start
+    if stayed_overnight(legs[0]) and _work_place(distances, end):
+        return end
+    return None
+
+
+def _classify_segment(legs: list[Leg], distances: Distances, night_after: bool) -> Segment:
     start, end = legs[0].from_location, legs[-1].to_location
     seg = Segment(legs=legs, rule=0)
     _annotate_reason(legs)
+
+    work = (
+        None
+        if distances.business_pair(start, end)
+        else _night_work_place(legs, distances, night_after)
+    )
+    home = distances.home(legs[0].date) if work else None
+    if work and home:
+        _classify_night(seg, distances, home, work)
+        _weekend(seg)
+        return seg
 
     if not distances.business_pair(start, end):
         # rule 5: unknown or private place, or back where it started: private, no question
@@ -313,9 +370,38 @@ def _classify_segment(legs: list[Leg], distances: Distances) -> Segment:
             seg.reason, business = Reason.STOP_CROW, crow.to_integral_value(ROUND_FLOOR)
         _spread(legs, business, LegStatus.AUTO)
     _annotate_reason(legs, expected, crow)
+    _weekend(seg)
+    return seg
 
+
+def _classify_night(seg: Segment, distances: Distances, home: str, work: str) -> None:
+    """Rule 9: between a client/business place and a night elsewhere: business up to what
+    home <-> that place normally is (E, or the straight-line distance without history). The
+    night place stands in for home, so this is the commute from or to there."""
+    legs = seg.legs
+    expected = distances.expected(home, work, before=_when(legs[0]))
+    crow = distances.crow_km(home, work)
+    reference = Decimal(expected) if expected is not None else crow.to_integral_value(ROUND_FLOOR)
+    seg.rule = 9
+    if seg.distance_km <= reference + margin(reference):
+        seg.reason = Reason.NIGHT
+        _spread(legs, seg.distance_km, LegStatus.AUTO)
+    elif len(legs) == 1 and FLAG_POLL_GAP not in legs[0].flags:
+        # like rule 2: a detour, or a private stop that the hourly polls did not see
+        seg.reason = Reason.NIGHT_LONGER
+        _set(legs[0], reference, LegStatus.NEEDS_CONFIRMATION)
+        seg.question = Question.DETOUR_OR_PRIVATE_STOP
+        seg.business_if_confirmed = legs[0].distance_km
+    else:
+        seg.reason = Reason.NIGHT_LONGER
+        _spread(legs, reference, LegStatus.AUTO)
+    _annotate_reason(legs, expected, crow)
+
+
+def _weekend(seg: Segment) -> None:
     # rule 6: weekend or holiday: private without a question; "Toch zakelijk" gives the
     # weekday outcome (its default, if that had a question)
+    legs = seg.legs
     if not is_workday(legs[0].date):
         seg.rule, seg.reason = 6, Reason.WEEKEND
         seg.question = Question.WEEKEND
@@ -323,7 +409,6 @@ def _classify_segment(legs: list[Leg], distances: Distances) -> Segment:
         for leg in legs:
             leg.flags.append(FLAG_WEEKEND_OR_HOLIDAY)
         _spread(legs, Decimal(0), LegStatus.AUTO)
-    return seg
 
 
 def _annotate(seg: Segment) -> None:
@@ -350,8 +435,10 @@ def classify_legs(
     for leg in history:
         distances.learn(leg)
     segments = []
-    for legs_ in split_segments(legs, by_id):
-        seg = classify_segment(legs_, distances, manual_days)
+    split = split_segments(legs, by_id)
+    for i, legs_ in enumerate(split):
+        night_after = i + 1 < len(split) and stayed_overnight(split[i + 1][0])
+        seg = classify_segment(legs_, distances, manual_days, night_after)
         _annotate(seg)
         segments.append(seg)
         for leg in legs_:
@@ -453,7 +540,25 @@ def _explain_reason(leg: Leg) -> str:
             return f"Zakelijk telt hemelsbreed {crow} km; wat de auto verder reed, is privé."
         case Reason.GAP_MANUAL:
             return "Privé: je hebt voor deze dagen zelf ritten toegevoegd."
+        case Reason.NIGHT | Reason.NIGHT_LONGER:
+            return _explain_night(leg)
     return ""
+
+
+def _explain_night(leg: Leg) -> str:
+    e, crow = leg.expected_km, leg.crow_km
+    if e is not None:
+        ref, km = f"{e} km, t/m {int(e + margin(e))} km", e
+    else:
+        ref, km = f"hemelsbreed {crow} km", crow
+    if leg.reason == Reason.NIGHT:
+        return f"Zakelijk: overnachting elders, niet verder dan thuis ↔ deze plek ({ref})."
+    if leg.question:
+        return (
+            f"Overnachting elders, verder dan thuis ↔ deze plek ({ref}): zakelijk telt {km} km "
+            "tot je voor omweg kiest."
+        )
+    return f"Overnachting elders, verder dan thuis ↔ deze plek ({ref}): zakelijk telt {km} km."
 
 
 # --- day-level checks (rule 7) -------------------------------------------------------------

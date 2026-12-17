@@ -34,6 +34,9 @@ en op de 1e van de maand komt de maandstaat in je mail.
   je boekhoudprogramma, bijv. Exact Online), met per dag gereden, zakelijke en
   privé-kilometers en de kilometerstand, en per rit een korte uitleg. Dagen met alleen
   privéritten staan niet in de Excel en PDF, wel op de maandpagina. Het tarief per km stel je per jaar in.
+- **Uitbetaald is afgesloten.** Met de knop "Uitbetaald: maand afsluiten" op de maandpagina sluit
+  je een maand af; een maand na afloop gebeurt dat vanzelf. Daarna verandert die maand niet meer,
+  ook niet als km-admin later anders gaat rekenen.
 - **Webinterface** voor telefoon en desktop: maand-, dag- en jaaroverzicht, kaartjes van
   elke aankomstplek, correcties, handmatige ritten (bijv. met een leenauto), instellingen, en
   het koppelen van de auto. Inloggen gaat zonder wachtwoord, met een link per mail.
@@ -211,7 +214,7 @@ Ga naar **Instellingen**:
   dus meerdere jaren vastleggen, en een nieuw jaar hoef je alleen toe te voegen als het tarief
   verandert. Een wijziging werkt direct door in de overzichten en in elke Excel die je daarna
   maakt. Verandert een maandstaat nadat hij gemaild is, dan zie je dat op de maandpagina, met de
-  knop **Opnieuw mailen**.
+  knop **Opnieuw mailen**. Een afgesloten maand verandert niet meer, ook niet door het tarief.
 - **Uitlezen**: het venster waarin de auto elk uur wordt uitgelezen (standaard 06:00–23:00).
 - **Locaties**: in elk geval **Thuis** en je klant of kantoor, met coördinaten (rechtsklik in
   Google Maps → kopieer de coördinaten), of zoek een adres of bedrijf op naam (via

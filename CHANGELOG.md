@@ -7,6 +7,30 @@ GitHub Release (`lambda.zip`); installeren, bijwerken of terugzetten gaat met
 
 ## [Unreleased]
 
+### Toegevoegd
+- Maand afsluiten: de knop **Uitbetaald: maand afsluiten** op de maandpagina sluit een voorbije
+  maand af, samen met alle eerdere. Een maand na afloop gebeurt dat vanzelf (de maandjob van de
+  1e sluit de maand van twee maanden terug). Een afgesloten maand wordt nooit meer opnieuw
+  berekend; antwoorden, correcties, handmatige ritten en het tarief van dat jaar liggen vast.
+  Heropenen kan met `kmlog afsluiten JJJJ-MM --heropen`.
+
+### Gewijzigd
+- Een nacht op een privé- of onbekende plek (bij iemand thuis, een hotel) beëindigt de reis.
+  De rit van of naar een klant of zakelijke plek telt vanaf zo'n overnachtingsplek als woon-werk:
+  zakelijk tot de normale afstand thuis ↔ die plek (plus marge); is hij langer, dan komt de
+  bekende vraag *Omweg* / *Privé-stop*. De rit van huis naar de overnachtingsplek (en terug naar
+  huis) is privé. Voorheen telde thuis → vriend ('s avonds) → klant (volgende ochtend) als één
+  reis met tussenstop, waardoor de avondrit zakelijke km kreeg.
+
+### Opgelost
+- Een stilstand ligt op de plek die de auto het vaakst meldde, niet op de eerste meting. De
+  teller kan zijn laatste kilometer al halen vóór de parkeerplek; die meting lag soms net buiten
+  de straal van een klant, waardoor de rit privé werd.
+- Het uitleesvenster opslaan zette de instelling voor de "gemist?"-mail terug op uit.
+- Opgeslagen gegevens krijgen alleen nieuwe velden (`parked_since` op een rit, `closed_through` in
+  de instellingen); terugzetten naar 0.6.0 kan, maar die versie kent het afsluiten niet en
+  herberekent dan weer de laatste 31 dagen.
+
 ## [0.6.0] - 2026-11-03
 
 ### Toegevoegd
