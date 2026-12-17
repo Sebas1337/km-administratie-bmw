@@ -7,6 +7,9 @@ GitHub Release (`lambda.zip`); installeren, bijwerken of terugzetten gaat met
 
 ## [Unreleased]
 
+### Opgelost
+- `kmlog vergelijk` toonde de ritten van een afgesloten maand als verdwenen.
+
 ## [0.7.0] - 2026-12-17
 
 ### Toegevoegd

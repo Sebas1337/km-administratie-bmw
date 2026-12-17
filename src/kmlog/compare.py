@@ -42,6 +42,11 @@ def _outcome(leg: Leg | None) -> tuple:
 
 
 def compare(source: Store, vehicle: str, first: date, last: date, now: datetime) -> list[Change]:
+    closed = source.settings().closed_through
+    if closed is not None and first <= closed:  # closed months are never re-derived
+        first = closed + timedelta(days=1)
+        if first > last:
+            return []
     copy = SqliteStore()
     for loc in source.locations():
         copy.put_location(loc)

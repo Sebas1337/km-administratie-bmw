@@ -138,3 +138,15 @@ def test_cli_closes_and_reopens(tmp_path, capsys):
     assert capsys.readouterr().out == "Afgesloten t/m 30-09-2026.\n"
     with pytest.raises(SystemExit, match="niet afgesloten"):
         cli.main(["--db", db, "afsluiten", "2026-10", "--heropen"])
+
+
+def test_compare_skips_closed_months():
+    from kmlog.compare import compare
+
+    store = seeded(SqliteStore())
+    store.put_observations(observations(WORKDAY, day_c()))
+    rederive(store, "car", EVENING)
+    store.put_location(Location("shop", "Klant 3", LocationType.CLIENT, *UNKNOWN))
+    assert compare(store, "car", *OCTOBER, EVENING)  # day C -> C': the ride home changes
+    actions.close_month(store, "car", 2026, 10, NOVEMBER_10)
+    assert compare(store, "car", *OCTOBER, EVENING) == []
